@@ -7,12 +7,13 @@ import './Board.css';
 export default class Board extends React.Component {
   constructor(props) {
     super(props);
-    const clients = this.getClients();
+    // Every shipping request starts in the backlog swimlane.
+    const clients = this.getClients().map(client => ({ ...client, status: 'backlog' }));
     this.state = {
       clients: {
-        backlog: clients.filter(client => !client.status || client.status === 'backlog'),
-        inProgress: clients.filter(client => client.status && client.status === 'in-progress'),
-        complete: clients.filter(client => client.status && client.status === 'complete'),
+        backlog: clients,
+        inProgress: [],
+        complete: [],
       }
     }
     this.swimlanes = {
@@ -50,6 +51,67 @@ export default class Board extends React.Component {
       status: companyDetails[3],
     }));
   }
+  componentDidMount() {
+    this.drake = Dragula([
+      this.swimlanes.backlog.current,
+      this.swimlanes.inProgress.current,
+      this.swimlanes.complete.current,
+    ]);
+    this.drake.on('drop', (el, target, source, sibling) => this.moveCard(el, target, sibling));
+  }
+
+  componentWillUnmount() {
+    if (this.drake) {
+      this.drake.destroy();
+    }
+  }
+
+  moveCard(el, target, sibling) {
+    const cardId = el.dataset.id;
+    const siblingId = sibling ? sibling.dataset.id : null;
+
+    // Put the DOM back the way Dragula found it so React stays in charge of rendering.
+    this.drake.cancel(true);
+
+    const laneStatus = {
+      backlog: 'backlog',
+      inProgress: 'in-progress',
+      complete: 'complete',
+    };
+    const lanes = Object.keys(laneStatus);
+    const targetLane = lanes.find(lane => this.swimlanes[lane].current === target);
+    if (!targetLane) {
+      return;
+    }
+
+    this.setState(prevState => {
+      const clients = {};
+      let movedClient = null;
+      lanes.forEach(lane => {
+        clients[lane] = prevState.clients[lane].filter(client => {
+          if (client.id === cardId) {
+            movedClient = client;
+            return false;
+          }
+          return true;
+        });
+      });
+      if (!movedClient) {
+        return null;
+      }
+
+      const updatedClient = { ...movedClient, status: laneStatus[targetLane] };
+      const targetClients = clients[targetLane];
+      const siblingIndex = siblingId ? targetClients.findIndex(client => client.id === siblingId) : -1;
+      if (siblingIndex === -1) {
+        targetClients.push(updatedClient);
+      } else {
+        targetClients.splice(siblingIndex, 0, updatedClient);
+      }
+      return { clients };
+    });
+  }
+
   renderSwimlane(name, clients, ref) {
     return (
       <Swimlane name={name} clients={clients} dragulaRef={ref}/>
